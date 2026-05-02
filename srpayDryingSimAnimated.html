@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Animated Spray Drying Simulator</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f4f8;
+            color: #1f2937;
+            padding: 2rem;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+        }
+        .container {
+            max-width: 1200px;
+            width: 100%;
+        }
+        h2 { border-bottom: 2px solid #cbd5e1; padding-bottom: 0.5rem; }
+        .grid {
+            display: grid;
+            grid-template-columns: 350px 1fr 350px;
+            gap: 1.5rem;
+            margin-top: 1.5rem;
+        }
+        .panel {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 12px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        .control-group { margin-bottom: 1.5rem; }
+        label { display: block; font-weight: 600; margin-bottom: 0.5rem; font-size: 0.9rem;}
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .value-display { font-weight: normal; color: #2563eb; float: right; font-weight: bold;}
+        
+        .metric-box {
+            background: #f8fafc;
+            padding: 1rem;
+            border-radius: 8px;
+            margin-bottom: 1rem;
+            text-align: center;
+            border: 1px solid #e2e8f0;
+        }
+        .metric-title { font-size: 0.75rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em;}
+        .metric-value { font-size: 1.75rem; font-weight: bold; color: #0f172a; margin-top: 0.25rem;}
+        
+        #alerts { margin-top: 1rem; }
+        .alert { padding: 0.75rem; border-radius: 6px; margin-bottom: 0.5rem; font-weight: 600; font-size: 0.85rem;}
+        .alert-success { background-color: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+        .alert-danger { background-color: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+
+        canvas {
+            background-color: #ffffff;
+            border-radius: 12px;
+            box-shadow: inset 0 2px 4px 0 rgba(0, 0, 0, 0.05);
+            width: 100%;
+            height: 600px;
+            border: 1px solid #e2e8f0;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h2>🌪️ Animated OSD Spray Drying Process</h2>
+        
+        <div class="grid">
+            <div class="panel">
+                <h3 style="margin-top:0;">Process Controls</h3>
+                <p style="font-size: 0.85rem; color: #64748b;">Adjust inputs to alter the algorithms and physical particle behavior.</p>
+                
+                <div class="control-group">
+                    <label>Inlet Temperature (°C) <span id="temp-val" class="value-display">120</span></label>
+                    <input type="range" id="temp" min="80" max="250" value="120" step="5">
+                </div>
+                
+                <div class="control-group">
+                    <label>Feed Flow Rate (mL/min) <span id="feed-val" class="value-display">10</span></label>
+                    <input type="range" id="feed" min="1" max="50" value="10" step="1">
+                </div>
+                
+                <div class="control-group">
+                    <label>Atomization Pressure (bar) <span id="press-val" class="value-display">3.0</span></label>
+                    <input type="range" id="press" min="0.1" max="6.0" value="3.0" step="0.1">
+                </div>
+
+                <div id="alerts" style="margin-top: 2rem;"></div>
+            </div>
+
+            <div>
+                <canvas id="simCanvas" width="500" height="600"></canvas>
+            </div>
+
+            <div class="panel">
+                <h3 style="margin-top:0;">Quality Attributes</h3>
+                
+                <div class="metric-box">
+                    <div class="metric-title">Est. Particle Size</div>
+                    <div class="metric-value" id="out-size">0 µm</div>
+                </div>
+                
+                <div class="metric-box">
+                    <div class="metric-title">Residual Moisture</div>
+                    <div class="metric-value" id="out-moisture">0 %</div>
+                </div>
+                
+                <div class="metric-box" style="background-color: #eff6ff; border-color: #bfdbfe;">
+                    <div class="metric-title">Calculated Yield</div>
+                    <div class="metric-value" id="out-yield" style="color: #1d4ed8;">0 %</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- ALGORITHM ENGINE ---
+        const k_nozzle = 15.0;
+        const k_moisture = 40.0;
+        const max_yield = 95.0;
+        const moisture_limit = 5.0;
+        const degradation_temp = 180.0;
+
+        let simState = {
+            particleSize: 0,
+            moisture: 0,
+            yieldPct: 0,
+            isWetWall: false,
+            isDegraded: false,
+            isClogged: false,
+            temp: 120,
+            feed: 10,
+            press: 3.0
+        };
+
+        function updateAlgorithms() {
+            simState.temp = parseFloat(document.getElementById('temp').value);
+            simState.feed = parseFloat(document.getElementById('feed').value);
+            simState.press = parseFloat(document.getElementById('press').value);
+
+            document.getElementById('temp-val').innerText = simState.temp;
+            document.getElementById('feed-val').innerText = simState.feed;
+            document.getElementById('press-val').innerText = simState.press;
+
+            const safe_press = Math.max(simState.press, 0.1);
+            simState.particleSize = k_nozzle * (simState.feed / Math.sqrt(safe_press));
+            simState.moisture = 0.5 + (k_moisture * (simState.feed / simState.temp));
+            
+            let currentYield = max_yield;
+            let warnings = [];
+            
+            simState.isWetWall = false;
+            simState.isDegraded = false;
+            simState.isClogged = false;
+
+            if (simState.moisture > moisture_limit) {
+                currentYield -= (simState.moisture - moisture_limit) * 8.5;
+                warnings.push("⚠️ Wet Wall Deposition");
+                simState.isWetWall = true;
+            }
+
+            if (simState.temp > degradation_temp) {
+                currentYield -= (simState.temp - degradation_temp) * 1.2;
+                warnings.push("🔥 Thermal Degradation");
+                simState.isDegraded = true;
+            }
+
+            if (simState.press < 0.5) {
+                warnings.push("🛑 Nozzle Clogging Risk");
+                simState.isClogged = true;
+            }
+
+            simState.yieldPct = Math.max(currentYield, 0.0);
+
+            // Update UI
+            document.getElementById('out-size').innerText = simState.particleSize.toFixed(2) + ' µm';
+            document.getElementById('out-moisture').innerText = simState.moisture.toFixed(2) + ' %';
+            document.getElementById('out-yield').innerText = simState.yieldPct.toFixed(2) + ' %';
+
+            const alertsDiv = document.getElementById('alerts');
+            if (warnings.length === 0) {
+                alertsDiv.innerHTML = '<div class="alert alert-success">✅ Process is Stable</div>';
+            } else {
+                alertsDiv.innerHTML = warnings.map(w => `<div class="alert alert-danger">${w}</div>`).join('');
+            }
+        }
+
+        // Event Listeners
+        document.getElementById('temp').addEventListener('input', updateAlgorithms);
+        document.getElementById('feed').addEventListener('input', updateAlgorithms);
+        document.getElementById('press').addEventListener('input', updateAlgorithms);
+
+
+        // --- PHYSICS & ANIMATION ENGINE ---
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        let particles = [];
+
+        class Particle {
+            constructor() {
+                this.reset();
+            }
+
+            reset() {
+                // Spawn at nozzle (center top)
+                this.x = 250 + (Math.random() * 10 - 5);
+                this.y = 60;
+                
+                // Spread angle based on pressure
+                let spread = 2 / Math.max(simState.press, 0.5);
+                this.vx = (Math.random() - 0.5) * spread;
+                
+                // Velocity based on pressure
+                this.vy = Math.random() * 2 + simState.press;
+                
+                // Visual size tied to algorithmic particle size
+                this.radius = Math.max(1, simState.particleSize / 15);
+                
+                this.life = 0;
+                this.stuck = false;
+            }
+
+            update() {
+                if (this.stuck) return;
+
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life++;
+
+                // Gravity effect
+                this.vy += 0.05;
+
+                // Chamber Collision Logic
+                // Main cylinder: x between 100 and 400. y up to 400
+                // Cone: y 400 to 550, x converges to 220-280
+                let leftBound = 100;
+                let rightBound = 400;
+
+                if (this.y > 400) {
+                    // Calculate funnel slope
+                    let progress = (this.y - 400) / 150;
+                    leftBound = 100 + (120 * progress);
+                    rightBound = 400 - (120 * progress);
+                }
+
+                // Wall Collision
+                if (this.x < leftBound || this.x > rightBound) {
+                    if (simState.isWetWall) {
+                        this.stuck = true; // Particles stick to the wall!
+                    } else {
+                        // Bounce off the wall
+                        this.vx *= -0.5;
+                        this.x = this.x < leftBound ? leftBound : rightBound;
+                    }
+                }
+
+                // Exit collection tube
+                if (this.y > 600) {
+                    this.reset();
+                }
+            }
+
+            draw(ctx) {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                
+                // Color Transition: Blue (wet) -> Grey (dry)
+                // Speed of transition based on temperature
+                let dryTime = 200 - (simState.temp * 0.5);
+                let progress = Math.min(this.life / Math.max(dryTime, 10), 1);
+                
+                if (simState.isDegraded) {
+                    ctx.fillStyle = `rgba(101, 67, 33, 0.8)`; // Scorch brown
+                } else {
+                    let r = 59 + (progress * 150); // Blue to Grey
+                    let g = 130 + (progress * 79);
+                    let b = 246 - (progress * 37);
+                    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.7)`;
+                }
+                
+                ctx.fill();
+            }
+        }
+
+        function drawChamber() {
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineJoin = 'round';
+            
+            ctx.beginPath();
+            // Left Wall
+            ctx.moveTo(100, 50);
+            ctx.lineTo(100, 400); // Cylinder
+            ctx.lineTo(220, 550); // Cone
+            ctx.lineTo(220, 600); // Exit pipe
+            
+            // Right Wall
+            ctx.moveTo(400, 50);
+            ctx.lineTo(400, 400); // Cylinder
+            ctx.lineTo(280, 550); // Cone
+            ctx.lineTo(280, 600); // Exit pipe
+            ctx.stroke();
+
+            // Hot Air Inlet graphics (arrows)
+            ctx.fillStyle = '#f87171'; // Red for heat
+            ctx.globalAlpha = simState.temp / 300; // Opacity scales with heat
+            ctx.font = "24px Arial";
+            ctx.fillText("↓", 120, 80);
+            ctx.fillText("↓", 360, 80);
+            ctx.globalAlpha = 1.0;
+
+            // Nozzle Element
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(230, 20, 40, 40);
+            ctx.beginPath();
+            ctx.moveTo(230, 60);
+            ctx.lineTo(270, 60);
+            ctx.lineTo(255, 75);
+            ctx.lineTo(245, 75);
+            ctx.fill();
+        }
+
+        function animate() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Background equipment
+            drawChamber();
+
+            // Spawn Control Logic
+            let targetParticles = simState.feed * 10; 
+            
+            // Clogging simulation: stuttering/stopping
+            if (simState.isClogged && Math.random() > 0.1) {
+                 targetParticles = 0; 
+            }
+
+            // Adjust particle array size
+            if (particles.length < targetParticles && particles.length < 500) {
+                particles.push(new Particle());
+            } else if (particles.length > targetParticles) {
+                particles.pop(); // Remove particles if feed drops
+            }
+
+            // Update and draw
+            particles.forEach(p => {
+                p.update();
+                p.draw(ctx);
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        // Initialize and Start
+        updateAlgorithms();
+        animate();
+    </script>
+</body>
+</html>

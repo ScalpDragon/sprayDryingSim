@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OSD Spray Drying Simulator</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f9fafb;
+            color: #1f2937;
+            padding: 2rem;
+            max-width: 900px;
+            margin: 0 auto;
+        }
+        h2 { border-bottom: 2px solid #e5e7eb; padding-bottom: 0.5rem; }
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 2rem;
+            margin-top: 1.5rem;
+        }
+        .panel {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        .control-group { margin-bottom: 1.5rem; }
+        label { display: block; font-weight: 600; margin-bottom: 0.5rem; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .value-display { font-weight: normal; color: #4b5563; float: right; }
+        
+        .metric-box {
+            background: #f3f4f6;
+            padding: 1rem;
+            border-radius: 6px;
+            margin-bottom: 1rem;
+            text-align: center;
+        }
+        .metric-title { font-size: 0.875rem; color: #6b7280; text-transform: uppercase; letter-spacing: 0.05em;}
+        .metric-value { font-size: 2rem; font-weight: bold; color: #111827; margin-top: 0.25rem;}
+        
+        #alerts { margin-top: 1rem; }
+        .alert { padding: 0.75rem; border-radius: 4px; margin-bottom: 0.5rem; font-weight: 600; }
+        .alert-success { background-color: #def7ec; color: #03543f; border: 1px solid #84e1bc; }
+        .alert-danger { background-color: #fde8e8; color: #9b1c1c; border: 1px solid #f8b4b4; }
+    </style>
+</head>
+<body>
+
+    <h2>🌪️ OSD Spray Drying Process Simulator</h2>
+    <p>Adjust the Critical Process Parameters (CPPs) to see how they impact the final powder attributes.</p>
+
+    <div class="grid">
+        <div class="panel">
+            <h3>Process Parameters</h3>
+            
+            <div class="control-group">
+                <label>Inlet Temperature (°C) <span id="temp-val" class="value-display">120</span></label>
+                <input type="range" id="temp" min="80" max="250" value="120" step="5" oninput="updateSim()">
+            </div>
+            
+            <div class="control-group">
+                <label>Feed Flow Rate (mL/min) <span id="feed-val" class="value-display">10</span></label>
+                <input type="range" id="feed" min="1" max="50" value="10" step="1" oninput="updateSim()">
+            </div>
+            
+            <div class="control-group">
+                <label>Atomization Pressure (bar) <span id="press-val" class="value-display">3.0</span></label>
+                <input type="range" id="press" min="0.1" max="6.0" value="3.0" step="0.1" oninput="updateSim()">
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>Quality Attributes</h3>
+            
+            <div class="grid" style="grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0;">
+                <div class="metric-box">
+                    <div class="metric-title">Particle Size</div>
+                    <div class="metric-value" id="out-size">0 µm</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-title">Residual Moisture</div>
+                    <div class="metric-value" id="out-moisture">0 %</div>
+                </div>
+            </div>
+            
+            <div class="metric-box" style="background-color: #e0f2fe; border: 1px solid #bae6fd;">
+                <div class="metric-title">Process Yield</div>
+                <div class="metric-value" id="out-yield" style="color: #0369a1;">0 %</div>
+            </div>
+
+            <div id="alerts"></div>
+        </div>
+    </div>
+
+    <script>
+        // Engine Constants
+        const k_nozzle = 15.0;
+        const k_moisture = 40.0;
+        const max_yield = 95.0;
+        const moisture_limit = 5.0;
+        const degradation_temp = 180.0;
+
+        function updateSim() {
+            // 1. Get current slider values
+            const temp = parseFloat(document.getElementById('temp').value);
+            const feed = parseFloat(document.getElementById('feed').value);
+            const press = parseFloat(document.getElementById('press').value);
+
+            // Update UI labels
+            document.getElementById('temp-val').innerText = temp;
+            document.getElementById('feed-val').innerText = feed;
+            document.getElementById('press-val').innerText = press;
+
+            // 2. Run Engine Calculations
+            const safe_press = Math.max(press, 0.1);
+            let particleSize = k_nozzle * (feed / Math.sqrt(safe_press));
+            let moisture = 0.5 + (k_moisture * (feed / temp));
+            
+            let currentYield = max_yield;
+            let warnings = [];
+
+            // Evaluate Failure Modes
+            if (moisture > moisture_limit) {
+                let penalty = (moisture - moisture_limit) * 8.5;
+                currentYield -= penalty;
+                warnings.push("⚠️ Wet Wall Deposition (Moisture too high)");
+            }
+
+            if (temp > degradation_temp) {
+                let penalty = (temp - degradation_temp) * 1.2;
+                currentYield -= penalty;
+                warnings.push("🔥 Thermal Degradation / Melting Risk");
+            }
+
+            if (press < 0.5) {
+                warnings.push("🛑 Severe Nozzle Clogging Risk");
+            }
+
+            currentYield = Math.max(currentYield, 0.0);
+
+            // 3. Update the Output UI
+            document.getElementById('out-size').innerText = particleSize.toFixed(2) + ' µm';
+            document.getElementById('out-moisture').innerText = moisture.toFixed(2) + ' %';
+            document.getElementById('out-yield').innerText = currentYield.toFixed(2) + ' %';
+
+            // 4. Render Alerts
+            const alertsDiv = document.getElementById('alerts');
+            alertsDiv.innerHTML = ''; // clear old alerts
+
+            if (warnings.length === 0) {
+                alertsDiv.innerHTML = '<div class="alert alert-success">✅ Process is Stable</div>';
+            } else {
+                warnings.forEach(warn => {
+                    alertsDiv.innerHTML += `<div class="alert alert-danger">${warn}</div>`;
+                });
+            }
+        }
+
+        // Run once on load to initialize values
+        updateSim();
+    </script>
+</body>
+</html>
